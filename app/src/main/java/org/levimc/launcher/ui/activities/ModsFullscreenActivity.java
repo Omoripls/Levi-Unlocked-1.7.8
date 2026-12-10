@@ -30,6 +30,7 @@ import org.levimc.launcher.core.versions.GameVersion;
 import org.levimc.launcher.core.versions.VersionManager;
 import org.levimc.launcher.ui.adapter.ModsAdapter;
 import org.levimc.launcher.core.packages.engine.Cancel;
+import org.levimc.launcher.ui.packages.ContentImport;
 import org.levimc.launcher.ui.packages.InstalledFragment;
 import org.levimc.launcher.ui.packages.PackageActions;
 import org.levimc.launcher.ui.animation.DynamicAnim;
@@ -81,6 +82,7 @@ public class ModsFullscreenActivity extends BaseActivity {
     private static final int SORT_DESC = 2;
     private int sortMode = SORT_NONE;
     private ActivityResultLauncher<Intent> pickModLauncher;
+    private ActivityResultLauncher<Uri> pickFolderLauncher;
     private FileHandler fileHandler;
     private int lastModsCount = -1;
     /** Cancelled when the screen goes away: the package rows load after the mods. */
@@ -123,13 +125,14 @@ public class ModsFullscreenActivity extends BaseActivity {
                     }
                 }
         );
+        pickFolderLauncher = registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::onFolderPicked);
     }
 
     private void setupViews() {
         MaterialButton addModButton = findViewById(R.id.add_mod_fullscreen_button);
         UiKit.applyPrimary(addModButton);
-        addModButton.setOnClickListener(v -> startFilePicker());
-        findViewById(R.id.mods_get_button).setOnClickListener(this::showGetModsMenu);
+        addModButton.setOnClickListener(this::showImportMethods);
+        findViewById(R.id.mods_get_button).setOnClickListener(this::openLeviMC);
         subtitle = findViewById(R.id.mods_subtitle);
         countLabel = findViewById(R.id.mods_count);
         progress = findViewById(R.id.mods_progress);
@@ -173,18 +176,10 @@ public class ModsFullscreenActivity extends BaseActivity {
         if (root != null) new PersonalizationManager(this).applyAccentToView(root, this);
     }
 
-    /** "Get mods": LeviMC mods (package browser) or the external mod catalog. */
-    private void showGetModsMenu(View anchor) {
-        new LauncherPopup(anchor)
-                .section(getString(R.string.mods_get_mods))
-                .action(1, getString(R.string.pkg_title_mods), R.drawable.ic_pkg_package)
-                .action(2, getString(R.string.external_mods), R.drawable.ic_ui_cloud_download)
-                .onSelect(id -> {
-                    Intent intent = id == 1
-                            ? org.levimc.launcher.ui.packages.PackagesActivity.intent(this, VersionManager.get(this).getSelectedVersion(), null)
-                            : new Intent(this, ExternalModsActivity.class);
-                    startActivity(intent, ActivityOptionsCompat.makeCustomAnimation(this, R.anim.fade_in, R.anim.fade_out).toBundle());
-                }).show();
+    private void openLeviMC(View anchor) {
+        Intent intent = org.levimc.launcher.ui.packages.PackagesActivity.intent(
+                this, VersionManager.get(this).getSelectedVersion(), null);
+        startActivity(intent, ActivityOptionsCompat.makeCustomAnimation(this, R.anim.fade_in, R.anim.fade_out).toBundle());
     }
 
     private void updateSortHeader() {
@@ -267,7 +262,7 @@ public class ModsFullscreenActivity extends BaseActivity {
             shown.sort(sortMode == SORT_ASC ? byName : byName.reversed());
         }
         boolean filtered = !query.isEmpty() || statusFilter != STATUS_ALL || tab != TAB_ALL || sortMode != SORT_NONE;
-        modsAdapter.setReorderEnabled(!filtered && !loading);
+        modsAdapter.setShowLoadOrder(!filtered && !loading);
         modsAdapter.updateMods(shown);
         countLabel.setText(getResources().getQuantityString(R.plurals.mods_visible_count, shown.size(), shown.size()));
         filtersButton.setText(statusFilter == STATUS_ALL ? getString(R.string.mods_filters)
@@ -304,6 +299,31 @@ public class ModsFullscreenActivity extends BaseActivity {
 
     private void startFilePicker() {
         pickModLauncher.launch(StorageAccess.downloadsPicker(true));
+    }
+
+    /** The general import: files (each read for what it is), or a folder that holds a mod, pack, world or package. */
+    private void showImportMethods(View anchor) {
+        new LauncherPopup(anchor).width(360)
+                .section(getString(R.string.import_pick_title))
+                .action(1, getString(R.string.import_pick_files), getString(R.string.import_pick_files_hint), R.drawable.ic_qa_import)
+                .action(2, getString(R.string.import_pick_folder), getString(R.string.import_pick_folder_hint), R.drawable.ic_ui_folder)
+                .onSelect(id -> {
+                    if (id == 2) pickFolderLauncher.launch(null);
+                    else startFilePicker();
+                }).show();
+    }
+
+    /** Installs the picked folder into the instance through the package engine (as it is, or as its content package). */
+    private void onFolderPicked(Uri uri) {
+        GameVersion version = currentVersion();
+        if (uri == null || isFinishing() || isDestroyed()) return;
+        if (version == null) {
+            Toast.makeText(this, R.string.not_found_version, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ContentImport.installFolder(this, version, uri, changed -> {
+            if (viewModel != null) viewModel.reloadMods();
+        });
     }
 
     private FileHandler.FileOperationCallback createImportCallback() {
@@ -364,46 +384,12 @@ public class ModsFullscreenActivity extends BaseActivity {
             updateModsCount();
             applyFilters();
         });
-        modsAdapter.setOnModReorderListener(reorderedMods -> {
-            if (viewModel == null) return;
-            allMods.clear();
-            allMods.addAll(reorderedMods);
-            viewModel.reorderMods(reorderedMods);
-            Toast.makeText(this, R.string.mod_reordered, Toast.LENGTH_SHORT).show();
-        });
-        ItemTouchHelper.SimpleCallback callback = new ItemTouchHelper.SimpleCallback(
-                ItemTouchHelper.UP | ItemTouchHelper.DOWN, ItemTouchHelper.LEFT) {
-            private RecyclerView.ViewHolder reorderedHolder;
-
-            @Override
-            public boolean isLongPressDragEnabled() {
-                return false;
-            }
-
-            @Override
-            public int getDragDirs(@NonNull RecyclerView recycler, @NonNull RecyclerView.ViewHolder holder) {
-                return modsAdapter.isReorderEnabled() ? super.getDragDirs(recycler, holder) : 0;
-            }
-
+        // Swiping a mod away deletes it. The load order is not edited by hand: dependencies first, then by name.
+        ItemTouchHelper.SimpleCallback callback = new ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
             @Override
             public boolean onMove(@NonNull RecyclerView recycler, @NonNull RecyclerView.ViewHolder from,
                                   @NonNull RecyclerView.ViewHolder to) {
-                int start = from.getBindingAdapterPosition();
-                int end = to.getBindingAdapterPosition();
-                if (!modsAdapter.isReorderEnabled() || start < 0 || end < 0 || start == end
-                        || start >= modsAdapter.getItemCount() || end >= modsAdapter.getItemCount()) return false;
-                modsAdapter.moveItem(start, end);
-                reorderedHolder = from;
-                return true;
-            }
-
-            @Override
-            public void clearView(@NonNull RecyclerView recycler, @NonNull RecyclerView.ViewHolder holder) {
-                super.clearView(recycler, holder);
-                if (holder == reorderedHolder) {
-                    if (modsAdapter.isReorderEnabled()) modsAdapter.commitReorder();
-                    reorderedHolder = null;
-                }
+                return false;
             }
 
             @Override
@@ -421,7 +407,6 @@ public class ModsFullscreenActivity extends BaseActivity {
         };
         ItemTouchHelper touchHelper = new ItemTouchHelper(callback);
         touchHelper.attachToRecyclerView(modsRecycler);
-        modsAdapter.setItemTouchHelper(touchHelper);
     }
 
     /** The instance whose mods are listed (the one the mod manager is bound to). */

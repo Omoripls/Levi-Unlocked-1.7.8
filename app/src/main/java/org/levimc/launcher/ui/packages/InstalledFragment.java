@@ -37,6 +37,7 @@ import org.levimc.launcher.ui.dialogs.SimpleTextWatcher;
 import org.levimc.launcher.core.mods.Mod;
 import org.levimc.launcher.core.mods.ModManager;
 import org.levimc.launcher.core.packages.Catalog;
+import org.levimc.launcher.core.packages.LegacyVariants;
 import org.levimc.launcher.core.packages.CatalogModels;
 import org.levimc.launcher.core.packages.InstallPlanner;
 import org.levimc.launcher.core.packages.InstalledPackages;
@@ -108,7 +109,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
     private final Set<String> selected = new LinkedHashSet<>();
     private String targetName = "";
 
-    private final Runnable reload = () -> load(false, true);
+    private final Runnable reload = () -> load(false);
 
     public InstalledFragment() {
     }
@@ -188,7 +189,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
         list.setItemAnimator(null);
         list.setAdapter(adapter);
 
-        refreshButton.setOnClickListener(v -> load(true, false));
+        refreshButton.setOnClickListener(v -> load(true));
         searchButton.setOnClickListener(v -> runSearch());
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -211,7 +212,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
         updateSelected.setOnClickListener(v -> runBatch(true));
         uninstallSelected.setOnClickListener(v -> runBatch(false));
         selectionDone.setOnClickListener(v -> endSelection());
-        emptyAction.setOnClickListener(v -> load(true, false));
+        emptyAction.setOnClickListener(v -> load(true));
         for (View b : new View[]{refreshButton, fileButton, idButton,
                 selectAll, updateSelected, uninstallSelected, selectionDone}) {
             DynamicAnim.applyPressScale(b);
@@ -224,7 +225,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
         }
         TaskSession.addGlobalListener(this);
         targetName = targetNameOf(target());
-        load(false, false);
+        load(false);
         attachProgress();
     }
 
@@ -290,7 +291,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
         rows = Collections.emptyList();
         workspace = null;
         progress.unbind();
-        load(false, false);
+        load(false);
         attachProgress();
     }
 
@@ -299,11 +300,11 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
     private void reloadIfOld() {
         if (getView() != null && !isHidden() && loadedAt > 0
                 && SystemClock.elapsedRealtime() - loadedAt > SNAPSHOT_TTL_MS) {
-            load(false, false);
+            load(false);
         }
     }
 
-    private void load(boolean refreshCatalog, boolean applyOrder) {
+    private void load(boolean refreshCatalog) {
         if (getView() == null) {
             return;
         }
@@ -335,9 +336,6 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
             List<InstalledFragment.Model.ModEntry> mods;
             try {
                 ModManager mm = ModManager.forVersion(v);
-                if (applyOrder && !mm.isAppManager()) {
-                    InstalledPackages.applyLoadOrder(mm, ws);
-                }
                 mods = InstalledFragment.Model.ModEntry.of(mm.getMods());
             } catch (RuntimeException e) {
                 PackageService.warn("installed packages: cannot read the mods of " + v.directoryName, e);
@@ -592,7 +590,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
             }
             main.post(() -> {
                 if (req == request) {
-                    load(false, false);
+                    load(false);
                 }
             });
         });
@@ -656,7 +654,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
             if (f != null && f.getView() != null) {
                 if (changed) {
                     f.endSelection();
-                    f.load(false, true);
+                    f.load(false);
                 }
             }
         };
@@ -672,7 +670,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
         return changed -> {
             InstalledFragment f = self.get();
             if (f != null && f.getView() != null && changed) {
-                f.load(false, true);
+                f.load(false);
             }
         };
     }
@@ -682,7 +680,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
     // #region Installing
 
     void onPackagesInstalled() {
-        if (getView() != null) load(false, true);
+        if (getView() != null) load(false);
     }
 
     static String folderLabel(Uri treeUri) {
@@ -944,8 +942,10 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
 
         @Nullable
         static CatalogModels.Variant updateVariant(CatalogModels.Pkg c, String variant) {
-            CatalogModels.Variant v = c.findVariant(variant);
-            if (v == null && (variant.isEmpty() || variant.equalsIgnoreCase(PackageService.CLIENT_VARIANT))) {
+            // An installed legacy client variant ("client_lua") is the catalogue's variant it is folded into.
+            String folded = LegacyVariants.foldName(variant);
+            CatalogModels.Variant v = c.findVariant(folded);
+            if (v == null && folded.isEmpty()) {
                 v = c.defaultVariant();
             }
             return v;
@@ -976,7 +976,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
                     v = c.defaultVariant();
                 }
             } else {
-                v = c.findVariant(req.variant);
+                v = c.findVariant(LegacyVariants.foldName(req.variant));
             }
             CatalogModels.PackageFile file = v == null ? null : v.findFile(version);
             return file == null ? null : file.availability(rid);
@@ -999,7 +999,7 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
             if (count == 1 && !only.name.trim().isEmpty()) {
                 return only.name.trim();
             }
-            return p.identity;
+            return LegacyVariants.displayIdentity(p.identity);
         }
 
         public static List<Row> filter(List<Row> rows, Filter filter, boolean onlyEnabled, String query) {
@@ -1106,7 +1106,8 @@ public class InstalledFragment extends Fragment implements PackagesActivity.Targ
             h.kind.setTextColor(kindColor);
             h.kind.setBackgroundTintList(ColorStateList.valueOf(PkgUi.withAlpha(kindColor, 38)));
             h.local.setVisibility(row.pkg.isLocal() ? View.VISIBLE : View.GONE);
-            h.identity.setText(c.getString(R.string.pkg_installed_identity_version, row.pkg.identity, row.pkg.version));
+            h.identity.setText(c.getString(R.string.pkg_installed_identity_version,
+                    LegacyVariants.displayIdentity(row.pkg.identity), row.pkg.version));
 
             if (row.folders.isEmpty()) {
                 h.includes.setText(R.string.pkg_installed_no_folders);
