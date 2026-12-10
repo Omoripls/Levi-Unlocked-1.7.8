@@ -48,7 +48,7 @@ Before installing LeviLauncher, ensure your device meets the following minimum s
 - **RAM:** Minimum 1 GB available RAM (3 GB or more recommended)
 - **Storage:** At least 2 GB of available storage for Minecraft and game data (5 GB or more recommended)
 - **Minecraft:** Minecraft Bedrock Edition 1.21.80 or later, installed from Google Play (older versions are rejected by the launcher)
-- **License Requirement:** You must own a licensed copy of Minecraft Bedrock Edition purchased from Google Play
+- **License Not Required:** You can use a licensed copy of Minecraft Bedrock Edition and Pirated Copies
 
 > **Note:** For optimal performance and stability, especially when managing multiple versions or large worlds, use a device with at least 3 GB of available RAM and 5 GB of free storage.
 
@@ -57,18 +57,18 @@ Before installing LeviLauncher, ensure your device meets the following minimum s
 ## Installation
 
 ### Prerequisites
+**Delete Original Levi Launcher First Before Installing:**
 
-Before proceeding with LeviLauncher installation, ensure that you have the official Minecraft Bedrock Edition app (1.21.80 or later) installed on your device from Google Play. This is required for LeviLauncher to function properly.
+
+Before proceeding with LeviLauncher installation, ensure that you have the official Minecraft Bedrock Edition app (1.21.80 or later) installed on your device. This is required for LeviLauncher to function properly.
 
 ### Installation Steps
 
-1. Visit the [Releases Page](https://github.com/LiteLDev/LeviLauncher-Android/releases) and download the latest APK build
+1. Visit the [Releases Page](https://github.com/Omoripls/Levi-Unlocked-1.7.3/releases) and download the latest APK build
 2. Open the downloaded APK from your browser or file manager
 3. When Android asks, allow that app to install unknown apps (Settings > Apps > Special app access > Install unknown apps), then go back
 4. Tap Install to install the APK
 5. Open the app from your app drawer (on the device it is shown as "LeviLauncher") and grant the permissions it requests
-
-> **Important:** LeviLauncher requires a legitimate, licensed copy of Minecraft Bedrock Edition. Do not use this launcher with pirated or unauthorized versions of the game. Ensure your Minecraft license is valid and properly linked to your Microsoft account.
 
 ---
 
