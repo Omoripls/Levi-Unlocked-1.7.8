@@ -94,109 +94,118 @@ object MinecraftRuntimePreparer {
         trace.mark("Launch intent prepared")
 
         listener.onProgress(32, "Checking packages")
-        val workspaceLock = checkPackageWorkspace(version, trace)
-        try {
-            listener.onProgress(34, "Checking mods")
-            val modManager = ModManager.getInstance()
-            val mods = if (workspaceLock != null) modManager.reloadModsForLaunch(version) else emptyList()
-            trace.mark("ModManager state prepared")
+        checkPackageWorkspace(context, version, listener, trace)
 
-            if (gameManager.shouldLoadMallocRedirect()) {
-                listener.onProgress(38, "Loading native libraries", "libminecraftpe.so")
-                listener.onLog("Linking Minecraft and its native dependencies")
-                val libraryPath = gameManager.resolveLibraryPath("minecraftpe")
-                    ?: throw RuntimeException("libminecraftpe.so not found in the Minecraft library cache")
-                trace.mark("Minecraft dependency graph loading started", libraryPath)
-                try {
-                    NativeBridgeHelper.loadMinecraftRuntime(libraryPath)
-                } catch (error: UnsatisfiedLinkError) {
-                    trace.error("Minecraft dependency graph load failed", error.message ?: "unknown error")
-                    throw RuntimeException("Failed to load the Minecraft runtime: ${error.message}", error)
-                }
-                trace.mark("Minecraft dependency graph loaded", "MallocRedirect enabled")
-            }
+        listener.onProgress(34, "Checking mods")
+        val modManager = ModManager.getInstance()
+        modManager.setCurrentVersion(version)
+        orderPackageMods(context, version, modManager, listener, trace)
+        trace.mark("ModManager state prepared")
 
-            listener.onProgress(40, "Preparing game loader")
-            listener.onLog("Loading game loader")
-            trace.mark("Game loader load started")
-            if (ModManager.ensurePreloaderLoaded()) {
-                trace.mark("Game loader load finished")
-            } else {
-                trace.mark("Game loader load skipped", "preloader unavailable")
-            }
-            val signatureRulesFile = PreloaderSignatureRulesManager.getRulesFile(context.applicationContext)
-            PreloaderInput.configureSignatureRules(signatureRulesFile, version.versionCode)
-            trace.mark("Preloader signature rules configured", signatureRulesFile?.absolutePath ?: "<none>")
-
-            listener.onLog("Loading native libraries")
-            loadMinecraftLibraries(gameManager, version, listener, trace)
-            PreloaderInput.prepareRuntime()
-            trace.milestone("Native runtime ready")
-
-            listener.onProgress(78, "Loading enabled mods")
-            listener.onLog("Loading native mods")
-
+        if (gameManager.shouldLoadMallocRedirect()) {
+            listener.onProgress(38, "Loading native libraries", "libminecraftpe.so")
+            listener.onLog("Linking Minecraft and its native dependencies")
+            val libraryPath = gameManager.resolveLibraryPath("minecraftpe")
+                ?: throw RuntimeException("libminecraftpe.so not found in the Minecraft library cache")
+            trace.mark("Minecraft dependency graph loading started", libraryPath)
             try {
-                org.levimc.launcher.core.mods.inbuilt.nativemod.InbuiltModsNative.loadLibrary()
-                org.levimc.launcher.core.mods.inbuilt.nativemod.GyroMod.nativePreResolve()
-            } catch (_: Throwable) {}
-
-            try {
-                org.levimc.launcher.core.mods.inbuilt.nativemod.HotbarSlotMod.initialize()
-                org.levimc.launcher.core.mods.inbuilt.overlay.HotbarSlotOverlay.preloadArtwork(context)
-            } catch (error: Throwable) {
-                trace.warning("Hotbar Slot preparation unavailable", error.message ?: error.javaClass.simpleName)
+                NativeBridgeHelper.loadMinecraftRuntime(libraryPath)
+            } catch (error: UnsatisfiedLinkError) {
+                trace.error("Minecraft dependency graph load failed", error.message ?: "unknown error")
+                throw RuntimeException("Failed to load the Minecraft runtime: ${error.message}", error)
             }
-
-            //nativeSetupRuntime(modManager.currentVersion?.modsDir?.absolutePath.toString())
-            val nativeModResult = loadNativeMods(context, launchIntent, version, mods, listener, trace)
-
-            try {
-                val profileId = MinecraftLauncher.getStorageProfileId(version)
-                val internalGameData = LauncherStorage.getStorageGameDataDir(context, profileId, version.versionIsolation, false)
-                val externalGameData = LauncherStorage.getStorageGameDataDir(context, profileId, version.versionIsolation, true)
-                val bundledPackCount = BundledResourcePackInstaller.sync(
-                    mods,
-                    nativeModResult.loadedModIds,
-                    internalGameData,
-                    externalGameData
-                )
-                if (bundledPackCount > 0) {
-                    listener.onLog("Prepared $bundledPackCount bundled native-mod pack(s)")
-                }
-                trace.mark("Bundled native-mod packs synchronized", bundledPackCount.toString())
-            } catch (error: Exception) {
-                trace.error("Bundled native-mod pack synchronization failed", error.message ?: error.javaClass.simpleName)
-                throw RuntimeException("Failed to prepare bundled native-mod packs", error)
-            }
-
-            listener.onProgress(100, "Runtime ready", "Entering Minecraft")
-            trace.milestone("Runtime preparation finished")
-            return PreparedRuntime(version, gameManager, nativeModResult.skippedIncompatibleMods)
-        } finally {
-            workspaceLock?.close()
+            trace.mark("Minecraft dependency graph loaded", "MallocRedirect enabled")
         }
+
+        listener.onProgress(40, "Preparing game loader")
+        listener.onLog("Loading game loader")
+        trace.mark("Game loader load started")
+        if (ModManager.ensurePreloaderLoaded()) {
+            trace.mark("Game loader load finished")
+        } else {
+            trace.mark("Game loader load skipped", "preloader unavailable")
+        }
+        val signatureRulesFile = PreloaderSignatureRulesManager.getRulesFile(context.applicationContext)
+        PreloaderInput.configureSignatureRules(signatureRulesFile, version.versionCode)
+        trace.mark("Preloader signature rules configured", signatureRulesFile?.absolutePath ?: "<none>")
+
+        listener.onLog("Loading native libraries")
+        loadMinecraftLibraries(gameManager, version, listener, trace)
+        PreloaderInput.prepareRuntime()
+        trace.milestone("Native runtime ready")
+
+        listener.onProgress(78, "Loading enabled mods")
+        listener.onLog("Loading native mods")
+
+        try {
+            org.levimc.launcher.core.mods.inbuilt.nativemod.InbuiltModsNative.loadLibrary()
+            org.levimc.launcher.core.mods.inbuilt.nativemod.GyroMod.nativePreResolve()
+        } catch (_: Throwable) {}
+
+        try {
+            org.levimc.launcher.core.mods.inbuilt.nativemod.HotbarSlotMod.initialize()
+            org.levimc.launcher.core.mods.inbuilt.overlay.HotbarSlotOverlay.preloadArtwork(context)
+        } catch (error: Throwable) {
+            trace.warning("Hotbar Slot preparation unavailable", error.message ?: error.javaClass.simpleName)
+        }
+
+        //nativeSetupRuntime(modManager.currentVersion?.modsDir?.absolutePath.toString())
+        val nativeModResult = loadNativeMods(context, launchIntent, modManager, listener, trace)
+
+        try {
+            val profileId = MinecraftLauncher.getStorageProfileId(version)
+            val internalGameData = LauncherStorage.getStorageGameDataDir(context, profileId, version.versionIsolation, false)
+            val externalGameData = LauncherStorage.getStorageGameDataDir(context, profileId, version.versionIsolation, true)
+            val bundledPackCount = BundledResourcePackInstaller.sync(
+                modManager.mods,
+                nativeModResult.loadedModIds,
+                internalGameData,
+                externalGameData
+            )
+            if (bundledPackCount > 0) {
+                listener.onLog("Prepared $bundledPackCount bundled native-mod pack(s)")
+            }
+            trace.mark("Bundled native-mod packs synchronized", bundledPackCount.toString())
+        } catch (error: Exception) {
+            trace.error("Bundled native-mod pack synchronization failed", error.message ?: error.javaClass.simpleName)
+            throw RuntimeException("Failed to prepare bundled native-mod packs", error)
+        }
+
+        listener.onProgress(100, "Runtime ready", "Entering Minecraft")
+        trace.milestone("Runtime preparation finished")
+        return PreparedRuntime(version, gameManager, nativeModResult.skippedIncompatibleMods)
     }
 
     /**
      * Refuses to launch while a package operation changes the instance, and finishes or undoes an
      * operation an earlier process left interrupted, so the game loads a consistent mods folder.
      */
-    private fun checkPackageWorkspace(version: GameVersion, trace: LaunchTrace): PackageService.Held? {
+    private fun checkPackageWorkspace(context: Context, version: GameVersion, listener: ProgressListener, trace: LaunchTrace) {
         val workspace = PackageService.get().workspaceDir(version)
-        if (!workspace.isDirectory && version.modsDir == null) return null
-        if (!workspace.isDirectory && !workspace.mkdirs() && !workspace.isDirectory) {
-            trace.warning("Package workspace is unavailable", workspace.absolutePath)
-            return null
-        }
-        val held = try {
-            PackageService.get().lockWorkspaceForLaunch(workspace, version)
+        if (!workspace.isDirectory) return
+        try {
+            PackageService.get().lockWorkspace(workspace).close()
         } catch (error: java.io.IOException) {
             trace.error("package workspace check failed", error.message ?: "")
             throw IllegalStateException(error.message, error)
         }
         trace.mark("package workspace ready")
-        return held
+    }
+
+    /**
+     * Loads every package's mods after the mods of the packages it depends on: a manual reorder in
+     * the mod list may have broken the order fixed after each operation.
+     */
+    private fun orderPackageMods(context: Context, version: GameVersion, modManager: ModManager, listener: ProgressListener, trace: LaunchTrace) {
+        val workspace = PackageService.get().workspaceDir(version)
+        if (!workspace.isDirectory) return
+        try {
+            if (InstalledPackages.applyLoadOrder(modManager, InstalledPackages.read(workspace))) {
+                listener.onLog("Moved package mods after the mods they depend on")
+            }
+        } catch (error: Exception) {
+            trace.warning("package mod load order unchecked", PackageService.message(error))
+        }
     }
 
     @JvmStatic
@@ -398,22 +407,20 @@ object MinecraftRuntimePreparer {
     private fun loadNativeMods(
         context: Context,
         launchIntent: Intent,
-        version: GameVersion,
-        mods: List<Mod>,
+        modManager: ModManager,
         listener: ProgressListener,
         trace: LaunchTrace
     ): NativeModLoadResult {
         val cacheDir = resolveNativeModCacheDir(context, launchIntent)
         trace.mark(
             "Native mod loading started",
-            "mods=${version.modsDir?.absolutePath ?: "<unknown>"}"
+            "mods=${modManager.currentVersion?.modsDir?.absolutePath ?: "<unknown>"}"
         )
         val modLoadLabels = java.util.IdentityHashMap<Mod, String>()
         val skippedIncompatibleMods = mutableListOf<String>()
         val loadedModIds = linkedSetOf<String>()
         ModNativeLoader.loadEnabledSoMods(
-            version,
-            mods,
+            modManager,
             cacheDir,
             object : ModNativeLoader.LoadListener {
                 override fun onScanStarted(totalEnabled: Int) {

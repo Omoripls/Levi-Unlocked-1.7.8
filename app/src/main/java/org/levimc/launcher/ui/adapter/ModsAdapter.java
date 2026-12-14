@@ -222,8 +222,15 @@ public class ModsAdapter extends RecyclerView.Adapter<ModsAdapter.ModViewHolder>
         if (fromPosition >= mods.size() || toPosition >= mods.size()) return;
         if (fromPosition == toPosition) return;
 
-        Mod moved = mods.remove(fromPosition);
-        mods.add(toPosition, moved);
+        if (fromPosition < toPosition) {
+            for (int i = fromPosition; i < toPosition; i++) {
+                Collections.swap(mods, i, i + 1);
+            }
+        } else {
+            for (int i = fromPosition; i > toPosition; i--) {
+                Collections.swap(mods, i, i - 1);
+            }
+        }
         notifyItemMoved(fromPosition, toPosition);
     }
 

@@ -46,12 +46,7 @@ import okhttp3.Request;
 import okhttp3.ResponseBody;
 
 public final class Catalog {
-    /**
-     * How long a fetched catalogue is used without the network (lip's and LeviLauncher's: ten minutes, the API's
-     * max-age). After that every document is revalidated (Cache-Control: max-age=0 through the HTTP cache, so an
-     * unchanged one is a 304 to If-None-Match / If-Modified-Since), and the copy on disk serves when that fails.
-     */
-    public static final long MAX_AGE_MS = TimeUnit.MINUTES.toMillis(10);
+    public static final long MAX_AGE_MS = TimeUnit.MINUTES.toMillis(30);
     private static final long FUTURE_SKEW_MS = TimeUnit.MINUTES.toMillis(1);
     static final Gson GSON = new Gson();
     /** Text order of names and labels: case-insensitive, then upper case first. */
@@ -188,12 +183,8 @@ public final class Catalog {
         return idx;
     }
 
-    private static boolean fresh(long atMs) {
-        return fresh(atMs, System.currentTimeMillis());
-    }
-
-    /** Whether a catalogue fetched at {@code atMs} is fresh at {@code now} (a time in the future is not, beyond a skew). */
-    static boolean fresh(long atMs, long now) {
+    private boolean fresh(long atMs) {
+        long now = System.currentTimeMillis();
         return now - atMs < MAX_AGE_MS && atMs < now + FUTURE_SKEW_MS;
     }
 
@@ -403,17 +394,11 @@ public final class Catalog {
             return out;
         }
 
-        /**
-         * The lower-case "host/owner/repo" an identifier names ("owner/repo" is on github.com, a bare name such as
-         * "levilamina" is github.com/liteldev/levilamina, as in the deps of a lip.toml); no variant or version.
-         */
+        /** The lower-case "host/owner/repo" an identifier names ("owner/repo" is on github.com); no variant or version. */
         public static String lookupKey(String v) {
             List<String> parts = segments(before(before(withoutScheme(PackageService.key(v)), '@'), '#'));
             if (parts.size() == 2 && !parts.get(0).contains(".")) {
                 return "github.com/" + String.join("/", parts);
-            }
-            if (parts.size() == 1 && !parts.get(0).contains(".") && !parts.get(0).startsWith("@")) {
-                return PackageService.key(org.levimc.launcher.core.packages.engine.Source.BARE_PREFIX) + parts.get(0);
             }
             return String.join("/", parts);
         }
@@ -575,19 +560,12 @@ public final class Catalog {
         static List<CatalogModels.Variant> variantsOf(CatalogModels.Detail d, String identifier, String platform) {
             Map<String, Map<String, List<CatalogModels.Detail.Entry>>> byName = new LinkedHashMap<>();
             Set<String> qualifying = new HashSet<>();
-            Map<String, List<String>> gamesOf = new HashMap<>();
-            Set<String> lipVersions = new HashSet<>();
-            Map<String, List<CatalogModels.Detail.Entry>> clientsOf = new HashMap<>();
             for (CatalogModels.Detail.Version ver : CatalogModels.Detail.list(d.versions)) {
                 String version = ver == null ? "" : PackageService.trim(ver.version);
                 if (version.isEmpty() || ver.variants == null) continue;
-                if (ver.format != null && ver.format >= 4) lipVersions.add(version);
-                List<String> games = CatalogModels.Detail.Games.client(ver.games);
-                if (games != null) gamesOf.putIfAbsent(version, games);
                 for (Map.Entry<String, List<CatalogModels.Detail.Entry>> va : ver.variants.entrySet()) {
                     for (CatalogModels.Detail.Entry e : CatalogModels.Detail.list(va.getValue())) {
                         if (!isClient(e)) continue;
-                        clientsOf.computeIfAbsent(version, k -> new ArrayList<>()).add(e);
                         byName.computeIfAbsent(va.getKey(), k -> new LinkedHashMap<>())
                                 .computeIfAbsent(version, k -> new ArrayList<>()).add(e);
                         if (selects(PackageService.trim(e.platform), platform)) qualifying.add(va.getKey());
@@ -606,13 +584,7 @@ public final class Catalog {
                         platforms.add(PackageService.trim(e.platform));
                         if (selects(PackageService.trim(e.platform), platform)) mine.add(e);
                     }
-                    Map<String, String> deps = mergedDeps(mine);
-                    List<String> games = gamesOf.get(f.getKey());
-                    // games.client is shared by all client entries, even when their dependencies differ.
-                    boolean platformSpecific = !mine.isEmpty() && (games != null || lipVersions.contains(f.getKey()))
-                            && hasOtherClientDependencies(deps, clientsOf.get(f.getKey()));
-                    files.add(new CatalogModels.PackageFile(f.getKey(), deps, platforms,
-                            platformSpecific ? null : games, platformSpecific, lipVersions.contains(f.getKey())));
+                    files.add(new CatalogModels.PackageFile(f.getKey(), mergedDeps(mine), platforms));
                 }
                 files.sort((x, y) -> -CatalogModels.Versions.compare(x.version, y.version));
                 out.add(new CatalogModels.Variant(v.getKey(), variantPackageIdentifier(identifier, v.getKey()), files));
@@ -620,17 +592,6 @@ public final class Catalog {
             out.sort((x, y) -> x.key.equals(preferred) != y.key.equals(preferred) ? (x.key.equals(preferred) ? -1 : 1)
                     : compareVariantNames(x.key, y.key));
             return out;
-        }
-
-        private static boolean hasOtherClientDependencies(Map<String, String> deps, List<CatalogModels.Detail.Entry> entries) {
-            Map<String, String> selected = new LinkedHashMap<>(deps);
-            selected.keySet().removeIf(CatalogModels::isVirtualDependency);
-            for (CatalogModels.Detail.Entry entry : entries) {
-                Map<String, String> other = mergedDeps(Collections.singletonList(entry));
-                other.keySet().removeIf(CatalogModels::isVirtualDependency);
-                if (!other.isEmpty() && !selected.equals(other)) return true;
-            }
-            return false;
         }
 
         /** The version "latest" names, else the first one listed (the newest); null when none is. */
@@ -1207,7 +1168,7 @@ public final class Catalog {
                 return false;
             }
             // A package that lists no game versions is not restricted to any.
-            if (!q.gv.isEmpty() && !p.matchesGames(q.gv)) {
+            if (!q.gv.isEmpty() && !p.gameVersions.isEmpty() && Collections.disjoint(q.gv, p.gameVersions)) {
                 return false;
             }
             List<String> keys = CatalogFacets.tagKeys(p.tags);
